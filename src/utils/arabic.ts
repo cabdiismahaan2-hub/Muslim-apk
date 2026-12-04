@@ -2,7 +2,7 @@ const ARABIC_INDIC_DIGITS = ['٠', '١', '٢', '٣', '٤', '٥', '٦', '٧', '٨
 
 const SOMALI_SURAH_TRANSLATIONS: Record<number, string> = {
   1: 'Furitaanka',
-  2: 'Sacda',
+  2: "Lo'da",
   3: 'Reer Cimraan',
   4: 'Haweenka',
   5: 'Miiska Cuntada',
