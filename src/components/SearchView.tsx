@@ -267,6 +267,7 @@ export const SearchView: React.FC<SearchViewProps> = ({
               onChange={(e) => {
                 if (scanAbortRef.current) stopScan();
                 setQuery(e.target.value);
+                setAyahResults([]);
                 setHasSearchedAyahs(false);
                 setScanError(null);
               }}
