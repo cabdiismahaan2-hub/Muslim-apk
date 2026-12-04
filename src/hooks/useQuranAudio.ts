@@ -281,14 +281,37 @@ export function useQuranAudio() {
     (queue: AudioTrackQueue, ayahNumber: number, playAll = false) => {
       const current = stateRef.current;
       const idx = queue.items.findIndex((i) => i.ayahNumber === ayahNumber);
-      const targetIdx = idx >= 0 ? idx : 0;
 
-      // If clicking the exact same Ayah that is currently active, toggle play/pause
+      // Never fall back to index 0: that could play the wrong Quran ayah.
+      if (idx < 0) {
+        fetchAbortRef.current?.abort();
+        fetchAbortRef.current = null;
+        playbackRequestIdRef.current += 1;
+        activeAudioUrlRef.current = null;
+        const audio = ensureAudioElement();
+        audio.pause();
+        audio.removeAttribute('src');
+        audio.load();
+        setState((prev) => ({
+          ...prev,
+          queue,
+          currentIndex: 0,
+          isPlaying: false,
+          isBuffering: false,
+          playAllMode: playAll,
+          currentTime: 0,
+          duration: 0,
+          error: `Aayadda ${ayahNumber} lagama helin liiska codka suuraddan. Fadlan dib u soo dejiso suuradda.`,
+        }));
+        return;
+      }
+
+      // If clicking the exact same Ayah that is currently active, toggle play/pause.
       if (
         current.queue &&
         current.queue.surahNumber === queue.surahNumber &&
         current.queue.reciterEdition === queue.reciterEdition &&
-        current.currentIndex === targetIdx &&
+        current.currentIndex === idx &&
         !current.error
       ) {
         setState((prev) => ({ ...prev, playAllMode: playAll || prev.playAllMode }));
@@ -298,20 +321,9 @@ export function useQuranAudio() {
 
       fetchAbortRef.current?.abort();
       fetchAbortRef.current = null;
-
-      if (idx < 0) {
-        setState((prev) => ({
-          ...prev,
-          isPlaying: false,
-          isBuffering: false,
-          error: `Aayadda ${ayahNumber} lagama helin liiska codka suuraddan. Fadlan dib u soo dejiso suuradda.`,
-        }));
-        return;
-      }
-
-      loadAndPlayAt(queue, targetIdx, playAll);
+      loadAndPlayAt(queue, idx, playAll);
     },
-    [loadAndPlayAt, togglePlayPause]
+    [ensureAudioElement, loadAndPlayAt, togglePlayPause]
   );
 
   const playSingleAyahViaEndpoint = useCallback(
