@@ -155,7 +155,10 @@ export default function App() {
         }
       })
       .catch((err) => {
-        if (err instanceof DOMException && err.name === 'AbortError') return;
+        if (
+          controller.signal.aborted ||
+          (err instanceof DOMException && err.name === 'AbortError')
+        ) return;
         setSurahsError(
           err instanceof Error
             ? err.message
@@ -196,7 +199,10 @@ export default function App() {
         }
       })
       .catch((err) => {
-        if (err instanceof DOMException && err.name === 'AbortError') return;
+        if (
+          controller.signal.aborted ||
+          (err instanceof DOMException && err.name === 'AbortError')
+        ) return;
         setRecitersError(
           err instanceof Error
             ? err.message
