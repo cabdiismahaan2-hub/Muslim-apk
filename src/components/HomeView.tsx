@@ -150,20 +150,27 @@ export const HomeView: React.FC<HomeViewProps> = ({
     const controller = new AbortController();
     setDailyLoading(true);
     setDailyError(null);
+    setDailyVerse(null);
 
     fetchSurahVerses(dailyRef.surahNumber, selectedReciter, controller.signal)
       .then((res) => {
         if (controller.signal.aborted) return;
-        const found =
-          res.verses.find((v) => v.number === dailyRef.ayahNumber) ||
-          res.verses[0];
-        if (found) {
-          setDailyVerse({
-            surahName: res.surah.name,
-            surahEnglishName: res.surah.englishName,
-            verse: found,
-          });
+        const found = res.verses.find(
+          (verse) => verse.number === dailyRef.ayahNumber
+        );
+
+        // Never substitute a different ayah for the selected Quran reference.
+        if (!found || res.surah.number !== dailyRef.surahNumber) {
+          throw new Error(
+            'Aayadda xusuusinta maanta lagama helin suuradda saxda ah.'
+          );
         }
+
+        setDailyVerse({
+          surahName: res.surah.name,
+          surahEnglishName: res.surah.englishName,
+          verse: found,
+        });
         setDailyLoading(false);
       })
       .catch((err) => {
@@ -364,7 +371,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
           </div>
           <div className="px-5 py-4">
             <p className="text-2xl font-display font-bold text-[#5B21B6] dark:text-[#C4B5FD] tabular-nums">
-              {reciters.length || 6}
+              {reciters.length}
             </p>
             <p className="mt-0.5 text-xs text-[#17191C]/70 dark:text-[#F3EFE6]/70">
               Qaariga Codadka Caanka ah
