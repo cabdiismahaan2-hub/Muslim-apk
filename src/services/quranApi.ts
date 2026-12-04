@@ -10,7 +10,7 @@ const DEFAULT_API_BASE_URL = 'https://quran-api-production-51562e4f.up.railway.a
 export const DEFAULT_RECITER_EDITION = 'ar.alafasy';
 
 export function getApiBaseUrl(): string {
-  const configured = import.meta.env.VITE_API_BASE_URL;
+  const configured = import.meta.env.VITE_API_BASE;
   const base =
     typeof configured === 'string' && configured.trim().length > 0
       ? configured.trim()
