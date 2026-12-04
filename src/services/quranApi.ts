@@ -143,10 +143,13 @@ export function getCachedSurahVersesSync(
   surahNumber: number,
   reciter: string = DEFAULT_RECITER_EDITION
 ): SurahVersesResponse | null {
-  return readCache<SurahVersesResponse>(
+  const cached = readCache<SurahVersesResponse>(
     `${CACHE_VERSES_PREFIX}${surahNumber}_${reciter}`,
     SURAH_CACHE_TTL_MS
   );
+  return cached && isValidSurahVersesResponse(cached, surahNumber)
+    ? cached
+    : null;
 }
 
 export function getQuranCacheStats(): {
