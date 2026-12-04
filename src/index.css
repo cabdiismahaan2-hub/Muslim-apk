@@ -1,5 +1,7 @@
 @import "tailwindcss";
 
+@custom-variant dark (&:where(.dark, .dark *));
+
 @theme {
   --font-display: "Cormorant Garamond", Georgia, serif;
   --font-sans: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
@@ -25,6 +27,12 @@
     scroll-behavior: smooth;
     background-color: #FBF8F1;
     color: #17191C;
+  }
+
+  html.dark {
+    background-color: #0B1118;
+    color: #F3EFE6;
+    color-scheme: dark;
   }
 
   @media (prefers-reduced-motion: reduce) {
@@ -62,10 +70,20 @@
   text-wrap: balance;
 }
 
-/* Custom hairline Islamic tile background accent for hero/reader headers */
+/* Custom Islamic geometric lattice background accent */
 .islamic-lattice-subtle {
-  background-image: radial-gradient(rgba(180, 138, 62, 0.14) 1px, transparent 1px),
-    radial-gradient(rgba(6, 95, 70, 0.08) 1px, transparent 1px);
+  background-image: radial-gradient(rgba(180, 138, 62, 0.16) 1px, transparent 1px),
+    radial-gradient(rgba(6, 95, 70, 0.1) 1px, transparent 1px);
   background-size: 28px 28px;
   background-position: 0 0, 14px 14px;
+}
+
+.dark .islamic-lattice-subtle {
+  background-image: radial-gradient(rgba(212, 175, 55, 0.16) 1px, transparent 1px),
+    radial-gradient(rgba(13, 148, 136, 0.14) 1px, transparent 1px);
+}
+
+/* Safe area bottom padding helper for mobile bottom nav */
+.pb-safe {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
 }

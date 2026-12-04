@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   DEFAULT_RECITER_EDITION,
   fetchSurahAudio,
+  getAyahAudioEndpoint,
   QuranApiError,
 } from '../services/quranApi';
 import type { SurahAudioItem } from '../types/quran';
@@ -24,6 +25,10 @@ export interface AudioPlayerState {
   currentTime: number;
   duration: number;
   error: string | null;
+}
+
+function isValidAudioUrl(url?: string | null): url is string {
+  return typeof url === 'string' && url.trim().length > 0;
 }
 
 export function useQuranAudio() {
@@ -60,6 +65,37 @@ export function useQuranAudio() {
 
       const audio = ensureAudioElement();
       audio.pause();
+
+      if (!isValidAudioUrl(item.url)) {
+        audio.src = '';
+        setState({
+          queue,
+          currentIndex: index,
+          isPlaying: false,
+          isBuffering: false,
+          playAllMode: playAll,
+          currentTime: 0,
+          duration: 0,
+          error: `Codka qaariga (${queue.reciterName}) hadda lagama heli karo server-ka. Fadlan dooro qaari kale.`,
+        });
+        return;
+      }
+
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        setState({
+          queue,
+          currentIndex: index,
+          isPlaying: false,
+          isBuffering: false,
+          playAllMode: playAll,
+          currentTime: 0,
+          duration: 0,
+          error:
+            'Dhageysiga codku wuxuu u baahan yahay internet. Fadlan ku xir internet-ka.',
+        });
+        return;
+      }
+
       audio.src = item.url;
       audio.currentTime = 0;
 
@@ -84,7 +120,7 @@ export function useQuranAudio() {
             isPlaying: false,
             isBuffering: false,
             error:
-              'Codka lama daari karin. Fadlan hubi xiriirka internet-ka oo dib u isku day.',
+              'Codka lama daari karin. Fadlan hubi xiriirka internet-ka ama dooro qaari kale.',
           }));
         });
       }
@@ -149,11 +185,14 @@ export function useQuranAudio() {
     };
 
     const handleError = () => {
+      // Only set error if a real source was assigned
+      if (!audio.getAttribute('src')) return;
       setState((prev) => ({
         ...prev,
         isPlaying: false,
         isBuffering: false,
-        error: 'Codka aayaddan lama soo dejin karin. Riix dib u isku day.',
+        error:
+          'Codka aayaddan lama soo dejin karin. Riix dib u isku day ama dooro qaari kale.',
       }));
     };
 
@@ -195,7 +234,7 @@ export function useQuranAudio() {
 
     if (current.isPlaying) {
       audio.pause();
-    } else if (current.error || !audio.src) {
+    } else if (current.error || !audio.getAttribute('src')) {
       loadAndPlayAt(current.queue, current.currentIndex, current.playAllMode);
     } else {
       setState((prev) => ({ ...prev, isBuffering: true, error: null }));
@@ -234,6 +273,36 @@ export function useQuranAudio() {
     [loadAndPlayAt, togglePlayPause]
   );
 
+  const playSingleAyahViaEndpoint = useCallback(
+    (params: {
+      surahNumber: number;
+      surahEnglishName: string;
+      surahArabicName: string;
+      ayahNumber: number;
+      globalNumber: number;
+      reciterEdition?: string;
+      reciterName: string;
+      audioUrl?: string | null;
+    }) => {
+      const reciter = params.reciterEdition || DEFAULT_RECITER_EDITION;
+      const url = isValidAudioUrl(params.audioUrl)
+        ? params.audioUrl
+        : params.audioUrl === null
+          ? null
+          : getAyahAudioEndpoint(params.globalNumber, reciter);
+      const queue: AudioTrackQueue = {
+        surahNumber: params.surahNumber,
+        surahEnglishName: params.surahEnglishName,
+        surahArabicName: params.surahArabicName,
+        reciterEdition: reciter,
+        reciterName: params.reciterName,
+        items: [{ ayahNumber: params.ayahNumber, url }],
+      };
+      loadAndPlayAt(queue, 0, false);
+    },
+    [loadAndPlayAt]
+  );
+
   const playSurahFromApi = useCallback(
     async (params: {
       surahNumber: number;
@@ -242,14 +311,22 @@ export function useQuranAudio() {
       reciterEdition?: string;
       reciterName: string;
       startAyahNumber?: number;
+      playAll?: boolean;
     }) => {
       const reciter = params.reciterEdition || DEFAULT_RECITER_EDITION;
+      const shouldPlayAll = params.playAll ?? true;
       fetchAbortRef.current?.abort();
       const controller = new AbortController();
       fetchAbortRef.current = controller;
 
+      // Stop current playback cleanly before switching
+      if (audioRef.current) {
+        audioRef.current.pause();
+      }
+
       setState((prev) => ({
         ...prev,
+        isPlaying: false,
         isBuffering: true,
         error: null,
         queue: {
@@ -258,7 +335,11 @@ export function useQuranAudio() {
           surahArabicName: params.surahArabicName,
           reciterEdition: reciter,
           reciterName: params.reciterName,
-          items: prev.queue?.surahNumber === params.surahNumber ? prev.queue.items : [],
+          items:
+            prev.queue?.surahNumber === params.surahNumber &&
+            prev.queue?.reciterEdition === reciter
+              ? prev.queue.items
+              : [],
         },
       }));
 
@@ -277,6 +358,16 @@ export function useQuranAudio() {
           );
         }
 
+        const hasAnyPlayableUrl = audioData.audioUrls.some((item) =>
+          isValidAudioUrl(item.url)
+        );
+        if (!hasAnyPlayableUrl) {
+          throw new QuranApiError(
+            `Codka qaariga (${params.reciterName}) hadda lagama heli karo server-ka. Fadlan dooro qaari kale.`,
+            `/api/surahs/${params.surahNumber}/audio`
+          );
+        }
+
         const queue: AudioTrackQueue = {
           surahNumber: params.surahNumber,
           surahEnglishName: params.surahEnglishName,
@@ -286,16 +377,14 @@ export function useQuranAudio() {
           items: audioData.audioUrls,
         };
 
-        const startIndex = params.startAyahNumber
-          ? Math.max(
-              0,
-              audioData.audioUrls.findIndex(
-                (i) => i.ayahNumber === params.startAyahNumber
-              )
+        const foundIdx = params.startAyahNumber
+          ? audioData.audioUrls.findIndex(
+              (i) => i.ayahNumber === params.startAyahNumber
             )
           : 0;
+        const startIndex = foundIdx >= 0 ? foundIdx : 0;
 
-        loadAndPlayAt(queue, startIndex, true);
+        loadAndPlayAt(queue, startIndex, shouldPlayAll);
       } catch (err) {
         if (err instanceof DOMException && err.name === 'AbortError') return;
         const message =
@@ -311,6 +400,29 @@ export function useQuranAudio() {
       }
     },
     [loadAndPlayAt]
+  );
+
+  // Immediately updates the active audio player when user changes reciter
+  const switchReciterOnActiveQueue = useCallback(
+    async (newReciterEdition: string, newReciterName: string) => {
+      const current = stateRef.current;
+      if (!current.queue) return;
+      if (current.queue.reciterEdition === newReciterEdition) return;
+
+      const currentAyah =
+        current.queue.items[current.currentIndex]?.ayahNumber ?? 1;
+
+      await playSurahFromApi({
+        surahNumber: current.queue.surahNumber,
+        surahEnglishName: current.queue.surahEnglishName,
+        surahArabicName: current.queue.surahArabicName,
+        reciterEdition: newReciterEdition,
+        reciterName: newReciterName,
+        startAyahNumber: currentAyah,
+        playAll: current.playAllMode,
+      });
+    },
+    [playSurahFromApi]
   );
 
   const playNext = useCallback(() => {
@@ -346,9 +458,25 @@ export function useQuranAudio() {
 
   const retryCurrentAudio = useCallback(() => {
     const current = stateRef.current;
-    if (!current.queue || current.queue.items.length === 0) return;
+    if (!current.queue) return;
+    if (
+      current.queue.items.length === 0 ||
+      !isValidAudioUrl(current.queue.items[current.currentIndex]?.url)
+    ) {
+      void playSurahFromApi({
+        surahNumber: current.queue.surahNumber,
+        surahEnglishName: current.queue.surahEnglishName,
+        surahArabicName: current.queue.surahArabicName,
+        reciterEdition: current.queue.reciterEdition,
+        reciterName: current.queue.reciterName,
+        startAyahNumber:
+          current.queue.items[current.currentIndex]?.ayahNumber ?? 1,
+        playAll: current.playAllMode,
+      });
+      return;
+    }
     loadAndPlayAt(current.queue, current.currentIndex, current.playAllMode);
-  }, [loadAndPlayAt]);
+  }, [loadAndPlayAt, playSurahFromApi]);
 
   const closePlayer = useCallback(() => {
     fetchAbortRef.current?.abort();
@@ -378,7 +506,9 @@ export function useQuranAudio() {
     activeItem,
     togglePlayPause,
     playAyahFromQueue,
+    playSingleAyahViaEndpoint,
     playSurahFromApi,
+    switchReciterOnActiveQueue,
     playNext,
     playPrevious,
     seekTo,

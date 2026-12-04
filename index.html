@@ -2,7 +2,7 @@
 <html lang="so">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <title>Qur'aankayga — Qur'aanka Kariimka ah</title>
     <meta
       name="description"
@@ -15,6 +15,16 @@
     />
     <meta property="og:type" content="website" />
     <meta name="twitter:card" content="summary_large_image" />
+    <script>
+      (function () {
+        try {
+          var theme = localStorage.getItem('quraankayga_theme');
+          if (theme === 'dark') {
+            document.documentElement.classList.add('dark');
+          }
+        } catch (e) {}
+      })();
+    </script>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
@@ -22,7 +32,7 @@
       rel="stylesheet"
     />
   </head>
-  <body class="bg-[#FBF8F1] text-[#17191C] antialiased selection:bg-[#065F46]/15 selection:text-[#065F46]">
+  <body class="bg-[#FBF8F1] text-[#17191C] dark:bg-[#0B1118] dark:text-[#F3EFE6] antialiased selection:bg-[#065F46]/15 selection:text-[#065F46] dark:selection:bg-[#D4AF37]/25 dark:selection:text-[#D4AF37]">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

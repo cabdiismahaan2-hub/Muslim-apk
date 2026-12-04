@@ -1,16 +1,36 @@
 import type {
+  HealthResponse,
   RecitersResponse,
   SurahAudioResponse,
+  SurahDetailResponse,
   SurahsResponse,
   SurahVersesResponse,
 } from '../types/quran';
 
 const DEFAULT_API_BASE_URL = 'https://quran-api-production-51562e4f.up.railway.app';
+const REQUEST_TIMEOUT_MS = 15000;
 
 export const DEFAULT_RECITER_EDITION = 'ar.alafasy';
 
+const CACHE_PREFIX = 'quraankayga_cache_v2_';
+const CACHE_SURAHS_KEY = `${CACHE_PREFIX}surahs`;
+const CACHE_RECITERS_KEY = `${CACHE_PREFIX}reciters`;
+const CACHE_VERSES_PREFIX = `${CACHE_PREFIX}verses_`;
+
+interface CacheEntry<T> {
+  savedAt: number;
+  data: T;
+}
+
+const SURAH_CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days for immutable Quran text
+const RECITER_CACHE_TTL_MS = 60 * 60 * 1000; // 1 hour so backend reciter updates show promptly
+
+// Deduplicate concurrent identical GET requests
+const inflightRequests = new Map<string, Promise<unknown>>();
+
 export function getApiBaseUrl(): string {
-  const configured = import.meta.env.VITE_API_BASE;
+  const configured =
+    import.meta.env.VITE_API_BASE_URL || import.meta.env.VITE_API_BASE;
   const base =
     typeof configured === 'string' && configured.trim().length > 0
       ? configured.trim()
@@ -21,76 +41,282 @@ export function getApiBaseUrl(): string {
 export class QuranApiError extends Error {
   readonly status?: number;
   readonly endpoint: string;
+  readonly isTimeout?: boolean;
 
-  constructor(message: string, endpoint: string, status?: number) {
+  constructor(
+    message: string,
+    endpoint: string,
+    status?: number,
+    isTimeout = false
+  ) {
     super(message);
     this.name = 'QuranApiError';
     this.endpoint = endpoint;
     this.status = status;
+    this.isTimeout = isTimeout;
   }
 }
 
-async function requestJson<T>(path: string, signal?: AbortSignal): Promise<T> {
-  const url = `${getApiBaseUrl()}${path}`;
-  let response: Response;
-
+function readCache<T>(key: string, ttlMs: number): T | null {
   try {
-    response = await fetch(url, {
-      method: 'GET',
-      headers: {
-        Accept: 'application/json',
-      },
-      signal,
-    });
-  } catch (err) {
-    if (err instanceof DOMException && err.name === 'AbortError') {
-      throw err;
+    const raw = localStorage.getItem(key);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as CacheEntry<T>;
+    if (!parsed || typeof parsed.savedAt !== 'number' || !parsed.data) {
+      return null;
     }
-    throw new QuranApiError(
-      'Xiriirka shabakadda ayaa go’ay. Fadlan hubi internet-kaaga oo dib u isku day.',
-      path
-    );
+    if (Date.now() - parsed.savedAt > ttlMs) {
+      localStorage.removeItem(key);
+      return null;
+    }
+    return parsed.data;
+  } catch {
+    return null;
   }
+}
 
-  if (!response.ok) {
-    throw new QuranApiError(
-      `Adeegga Qur'aanku wuu diiday codsiga (Khalad ${response.status}).`,
-      path,
-      response.status
-    );
+function writeCache<T>(key: string, data: T): void {
+  try {
+    const entry: CacheEntry<T> = { savedAt: Date.now(), data };
+    localStorage.setItem(key, JSON.stringify(entry));
+  } catch {
+    // Ignore storage quota errors cleanly
   }
+}
+
+export function getCachedSurahVersesSync(
+  surahNumber: number,
+  reciter: string = DEFAULT_RECITER_EDITION
+): SurahVersesResponse | null {
+  return readCache<SurahVersesResponse>(
+    `${CACHE_VERSES_PREFIX}${surahNumber}_${reciter}`,
+    SURAH_CACHE_TTL_MS
+  );
+}
+
+export function getQuranCacheStats(): {
+  cachedSurahVersesCount: number;
+  hasSurahListCached: boolean;
+  hasRecitersCached: boolean;
+} {
+  let cachedSurahVersesCount = 0;
+  let hasSurahListCached = false;
+  let hasRecitersCached = false;
 
   try {
-    return (await response.json()) as T;
+    for (let i = 0; i < localStorage.length; i += 1) {
+      const key = localStorage.key(i);
+      if (!key) continue;
+      if (key === CACHE_SURAHS_KEY) hasSurahListCached = true;
+      else if (key === CACHE_RECITERS_KEY) hasRecitersCached = true;
+      else if (key.startsWith(CACHE_VERSES_PREFIX)) cachedSurahVersesCount += 1;
+    }
   } catch {
-    throw new QuranApiError(
-      'Xogta ka timid server-ka lama akhrin karin. Fadlan dib u isku day.',
-      path,
-      response.status
-    );
+    // Ignore storage access errors
   }
+
+  return {
+    cachedSurahVersesCount,
+    hasSurahListCached,
+    hasRecitersCached,
+  };
 }
 
-export async function fetchSurahs(signal?: AbortSignal): Promise<SurahsResponse> {
-  return requestJson<SurahsResponse>('/api/surahs', signal);
+export function clearQuranCache(): number {
+  let removed = 0;
+  try {
+    const keysToRemove: string[] = [];
+    for (let i = 0; i < localStorage.length; i += 1) {
+      const key = localStorage.key(i);
+      if (
+        key &&
+        (key.startsWith(CACHE_PREFIX) ||
+          key.startsWith('quraankayga_cache_v1_'))
+      ) {
+        keysToRemove.push(key);
+      }
+    }
+    for (const key of keysToRemove) {
+      localStorage.removeItem(key);
+      removed += 1;
+    }
+  } catch {
+    // Ignore storage errors
+  }
+  return removed;
 }
 
-export async function fetchReciters(signal?: AbortSignal): Promise<RecitersResponse> {
-  return requestJson<RecitersResponse>('/api/reciters', signal);
+async function requestJson<T>(
+  path: string,
+  signal?: AbortSignal,
+  timeoutMs: number = REQUEST_TIMEOUT_MS
+): Promise<T> {
+  const url = `${getApiBaseUrl()}${path}`;
+
+  // If no custom abort signal or signal not aborted, reuse identical in-flight request
+  const canDedupe = !signal;
+  if (canDedupe && inflightRequests.has(url)) {
+    return inflightRequests.get(url) as Promise<T>;
+  }
+
+  const run = (async () => {
+    const controller = new AbortController();
+    let timedOut = false;
+
+    const onExternalAbort = () => controller.abort();
+    if (signal) {
+      if (signal.aborted) {
+        throw new DOMException('Aborted', 'AbortError');
+      }
+      signal.addEventListener('abort', onExternalAbort, { once: true });
+    }
+
+    const timer = window.setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, timeoutMs);
+
+    let response: Response;
+
+    try {
+      response = await fetch(url, {
+        method: 'GET',
+        headers: {
+          Accept: 'application/json',
+        },
+        signal: controller.signal,
+      });
+    } catch (err) {
+      if (timedOut) {
+        throw new QuranApiError(
+          'Xiriirka server-ka wuu daahay (Timeout). Fadlan hubi internet-kaaga oo dib u isku day.',
+          path,
+          undefined,
+          true
+        );
+      }
+      if (err instanceof DOMException && err.name === 'AbortError') {
+        throw err;
+      }
+      throw new QuranApiError(
+        'Xiriirka shabakadda ayaa go’ay. Fadlan hubi internet-kaaga oo dib u isku day.',
+        path
+      );
+    } finally {
+      window.clearTimeout(timer);
+      if (signal) {
+        signal.removeEventListener('abort', onExternalAbort);
+      }
+    }
+
+    if (!response.ok) {
+      throw new QuranApiError(
+        `Adeegga Qur'aanku wuu diiday codsiga (Khalad ${response.status}).`,
+        path,
+        response.status
+      );
+    }
+
+    try {
+      return (await response.json()) as T;
+    } catch {
+      throw new QuranApiError(
+        'Xogta ka timid server-ka lama akhrin karin. Fadlan dib u isku day.',
+        path,
+        response.status
+      );
+    }
+  })();
+
+  if (canDedupe) {
+    inflightRequests.set(url, run);
+    run.finally(() => inflightRequests.delete(url));
+  }
+
+  return run;
+}
+
+export async function fetchHealth(
+  signal?: AbortSignal
+): Promise<HealthResponse> {
+  return requestJson<HealthResponse>('/health', signal, 8000);
+}
+
+export async function fetchSurahs(
+  signal?: AbortSignal,
+  options?: { forceRefresh?: boolean }
+): Promise<SurahsResponse> {
+  if (!options?.forceRefresh) {
+    const cached = readCache<SurahsResponse>(
+      CACHE_SURAHS_KEY,
+      SURAH_CACHE_TTL_MS
+    );
+    if (cached && Array.isArray(cached.surahs) && cached.surahs.length === 114) {
+      return cached;
+    }
+  }
+
+  const data = await requestJson<SurahsResponse>('/api/surahs', signal);
+  if (data && Array.isArray(data.surahs) && data.surahs.length > 0) {
+    writeCache(CACHE_SURAHS_KEY, data);
+  }
+  return data;
+}
+
+export async function fetchSurahDetail(
+  surahNumber: number,
+  signal?: AbortSignal
+): Promise<SurahDetailResponse> {
+  return requestJson<SurahDetailResponse>(`/api/surahs/${surahNumber}`, signal);
+}
+
+export async function fetchReciters(
+  signal?: AbortSignal,
+  options?: { forceRefresh?: boolean }
+): Promise<RecitersResponse> {
+  if (!options?.forceRefresh) {
+    const cached = readCache<RecitersResponse>(
+      CACHE_RECITERS_KEY,
+      RECITER_CACHE_TTL_MS
+    );
+    if (cached && Array.isArray(cached.reciters) && cached.reciters.length > 0) {
+      return cached;
+    }
+  }
+
+  const data = await requestJson<RecitersResponse>('/api/reciters', signal);
+  if (data && Array.isArray(data.reciters) && data.reciters.length > 0) {
+    writeCache(CACHE_RECITERS_KEY, data);
+  }
+  return data;
 }
 
 export async function fetchSurahVerses(
   surahNumber: number,
   reciter: string = DEFAULT_RECITER_EDITION,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  options?: { forceRefresh?: boolean }
 ): Promise<SurahVersesResponse> {
+  const cacheKey = `${CACHE_VERSES_PREFIX}${surahNumber}_${reciter}`;
+  if (!options?.forceRefresh) {
+    const cached = readCache<SurahVersesResponse>(cacheKey, SURAH_CACHE_TTL_MS);
+    if (cached && Array.isArray(cached.verses) && cached.verses.length > 0) {
+      return cached;
+    }
+  }
+
   const query = new URLSearchParams({ reciter });
-  return requestJson<SurahVersesResponse>(
+  const data = await requestJson<SurahVersesResponse>(
     `/api/surahs/${surahNumber}/verses?${query.toString()}`,
     signal
   );
+  if (data && Array.isArray(data.verses) && data.verses.length > 0) {
+    writeCache(cacheKey, data);
+  }
+  return data;
 }
 
+// Audio endpoints are ALWAYS online-only (never cached locally)
 export async function fetchSurahAudio(
   surahNumber: number,
   reciter: string = DEFAULT_RECITER_EDITION,
@@ -101,4 +327,12 @@ export async function fetchSurahAudio(
     `/api/surahs/${surahNumber}/audio?${query.toString()}`,
     signal
   );
+}
+
+export function getAyahAudioEndpoint(
+  globalAyahNumber: number,
+  reciter: string = DEFAULT_RECITER_EDITION
+): string {
+  const query = new URLSearchParams({ reciter });
+  return `${getApiBaseUrl()}/api/ayah/${globalAyahNumber}/audio?${query.toString()}`;
 }
