@@ -22,6 +22,39 @@ interface CacheEntry<T> {
   data: T;
 }
 
+function isValidRecitersResponse(value: unknown): value is RecitersResponse {
+  if (!value || typeof value !== 'object') return false;
+
+  const candidate = value as Partial<RecitersResponse>;
+  if (
+    typeof candidate.default !== 'string' ||
+    !candidate.default.trim() ||
+    !Array.isArray(candidate.reciters) ||
+    candidate.reciters.length === 0 ||
+    (typeof candidate.count === 'number' &&
+      candidate.count !== candidate.reciters.length)
+  ) {
+    return false;
+  }
+
+  const editions = new Set<string>();
+  for (const reciter of candidate.reciters) {
+    if (
+      !reciter ||
+      typeof reciter.edition !== 'string' ||
+      !reciter.edition.trim() ||
+      typeof reciter.name !== 'string' ||
+      !reciter.name.trim() ||
+      editions.has(reciter.edition)
+    ) {
+      return false;
+    }
+    editions.add(reciter.edition);
+  }
+
+  return editions.has(candidate.default);
+}
+
 function isValidSurahsResponse(value: unknown): value is SurahsResponse {
   if (!value || typeof value !== 'object') return false;
 
@@ -359,15 +392,20 @@ export async function fetchReciters(
       CACHE_RECITERS_KEY,
       RECITER_CACHE_TTL_MS
     );
-    if (cached && Array.isArray(cached.reciters) && cached.reciters.length > 0) {
+    if (cached && isValidRecitersResponse(cached)) {
       return cached;
     }
   }
 
   const data = await requestJson<RecitersResponse>('/api/reciters', signal);
-  if (data && Array.isArray(data.reciters) && data.reciters.length > 0) {
-    writeCache(CACHE_RECITERS_KEY, data);
+  if (!isValidRecitersResponse(data)) {
+    throw new QuranApiError(
+      "Liiska qaariga ee server-ka ma dhammaystirna ama qaabkiisu sax ma aha. Fadlan dib u isku day.",
+      '/api/reciters'
+    );
   }
+
+  writeCache(CACHE_RECITERS_KEY, data);
   return data;
 }
 
