@@ -68,7 +68,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         setHealthError('Server-ku wuxuu soo celiyay jawaab aan dhammaystirnayn.');
       }
     } catch (err) {
-      if (err instanceof DOMException && err.name === 'AbortError') return;
+      if (
+        signal?.aborted ||
+        (err instanceof DOMException && err.name === 'AbortError')
+      ) return;
       setHealthStatus('offline');
       setHealthError(
         err instanceof Error
