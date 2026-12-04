@@ -22,6 +22,61 @@ interface CacheEntry<T> {
   data: T;
 }
 
+function isValidSurahsResponse(value: unknown): value is SurahsResponse {
+  if (!value || typeof value !== 'object') return false;
+
+  const candidate = value as Partial<SurahsResponse>;
+  if (
+    !Array.isArray(candidate.surahs) ||
+    candidate.surahs.length !== 114 ||
+    (typeof candidate.count === 'number' && candidate.count !== 114)
+  ) {
+    return false;
+  }
+
+  return candidate.surahs.every((surah, index) => {
+    if (!surah || typeof surah !== 'object') return false;
+    return (
+      surah.number === index + 1 &&
+      typeof surah.name === 'string' &&
+      surah.name.trim().length > 0 &&
+      typeof surah.englishName === 'string' &&
+      surah.englishName.trim().length > 0 &&
+      Number.isInteger(surah.numberOfAyahs) &&
+      surah.numberOfAyahs > 0
+    );
+  });
+}
+
+function isValidSurahVersesResponse(
+  value: unknown,
+  expectedSurahNumber: number
+): value is SurahVersesResponse {
+  if (!value || typeof value !== 'object') return false;
+
+  const candidate = value as Partial<SurahVersesResponse>;
+  if (
+    !candidate.surah ||
+    candidate.surah.number !== expectedSurahNumber ||
+    !Number.isInteger(candidate.surah.numberOfAyahs) ||
+    !Array.isArray(candidate.verses) ||
+    candidate.verses.length !== candidate.surah.numberOfAyahs
+  ) {
+    return false;
+  }
+
+  return candidate.verses.every((verse, index) => {
+    if (!verse || typeof verse !== 'object') return false;
+    return (
+      verse.number === index + 1 &&
+      Number.isInteger(verse.globalNumber) &&
+      verse.globalNumber > 0 &&
+      typeof verse.text === 'string' &&
+      verse.text.trim().length > 0
+    );
+  });
+}
+
 const SURAH_CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days for immutable Quran text
 const RECITER_CACHE_TTL_MS = 60 * 60 * 1000; // 1 hour so backend reciter updates show promptly
 
@@ -230,7 +285,12 @@ async function requestJson<T>(
 
   if (canDedupe) {
     inflightRequests.set(url, run);
-    run.finally(() => inflightRequests.delete(url));
+    // Handle both outcomes. A bare finally() creates a second rejected
+    // promise that can become an unhandled rejection.
+    void run.then(
+      () => inflightRequests.delete(url),
+      () => inflightRequests.delete(url)
+    );
   }
 
   return run;
@@ -251,15 +311,20 @@ export async function fetchSurahs(
       CACHE_SURAHS_KEY,
       SURAH_CACHE_TTL_MS
     );
-    if (cached && Array.isArray(cached.surahs) && cached.surahs.length === 114) {
+    if (cached && isValidSurahsResponse(cached)) {
       return cached;
     }
   }
 
   const data = await requestJson<SurahsResponse>('/api/surahs', signal);
-  if (data && Array.isArray(data.surahs) && data.surahs.length > 0) {
-    writeCache(CACHE_SURAHS_KEY, data);
+  if (!isValidSurahsResponse(data)) {
+    throw new QuranApiError(
+      "Liiska Qur'aanka ee server-ka ma dhammaystirna ama qaabkiisu sax ma aha. Fadlan dib u isku day.",
+      '/api/surahs'
+    );
   }
+
+  writeCache(CACHE_SURAHS_KEY, data);
   return data;
 }
 
@@ -300,7 +365,7 @@ export async function fetchSurahVerses(
   const cacheKey = `${CACHE_VERSES_PREFIX}${surahNumber}_${reciter}`;
   if (!options?.forceRefresh) {
     const cached = readCache<SurahVersesResponse>(cacheKey, SURAH_CACHE_TTL_MS);
-    if (cached && Array.isArray(cached.verses) && cached.verses.length > 0) {
+    if (cached && isValidSurahVersesResponse(cached, surahNumber)) {
       return cached;
     }
   }
@@ -310,9 +375,14 @@ export async function fetchSurahVerses(
     `/api/surahs/${surahNumber}/verses?${query.toString()}`,
     signal
   );
-  if (data && Array.isArray(data.verses) && data.verses.length > 0) {
-    writeCache(cacheKey, data);
+  if (!isValidSurahVersesResponse(data, surahNumber)) {
+    throw new QuranApiError(
+      "Aayadaha suuradda lama soo celin si dhammaystiran ama kala horrayntoodu sax ma aha. Fadlan dib u isku day.",
+      `/api/surahs/${surahNumber}/verses`
+    );
   }
+
+  writeCache(cacheKey, data);
   return data;
 }
 
