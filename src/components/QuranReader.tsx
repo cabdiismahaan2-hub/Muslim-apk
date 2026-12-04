@@ -106,7 +106,10 @@ export const QuranReader: React.FC<QuranReaderProps> = ({
         }
       })
       .catch((err) => {
-        if (err instanceof DOMException && err.name === 'AbortError') return;
+        if (
+          controller.signal.aborted ||
+          (err instanceof DOMException && err.name === 'AbortError')
+        ) return;
         setError(
           err instanceof Error
             ? err.message
