@@ -1,0 +1,8 @@
+{
+  "appId": "org.qurankayga.app",
+  "appName": "Qur'aankayga",
+  "webDir": "dist",
+  "server": {
+    "androidScheme": "https"
+  }
+}
