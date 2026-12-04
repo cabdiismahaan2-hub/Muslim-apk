@@ -34,6 +34,8 @@ function isValidAudioUrl(url?: string | null): url is string {
 export function useQuranAudio() {
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const fetchAbortRef = useRef<AbortController | null>(null);
+  const playbackRequestIdRef = useRef(0);
+  const activeAudioUrlRef = useRef<string | null>(null);
 
   const [state, setState] = useState<AudioPlayerState>({
     queue: null,
@@ -63,11 +65,14 @@ export function useQuranAudio() {
       const item = queue.items[index];
       if (!item) return;
 
+      const requestId = ++playbackRequestIdRef.current;
       const audio = ensureAudioElement();
       audio.pause();
 
       if (!isValidAudioUrl(item.url)) {
-        audio.src = '';
+        activeAudioUrlRef.current = null;
+        audio.removeAttribute('src');
+        audio.load();
         setState({
           queue,
           currentIndex: index,
@@ -82,6 +87,9 @@ export function useQuranAudio() {
       }
 
       if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        activeAudioUrlRef.current = null;
+        audio.removeAttribute('src');
+        audio.load();
         setState({
           queue,
           currentIndex: index,
@@ -96,8 +104,9 @@ export function useQuranAudio() {
         return;
       }
 
+      activeAudioUrlRef.current = item.url;
       audio.src = item.url;
-      audio.currentTime = 0;
+      audio.load();
 
       setState({
         queue,
@@ -110,20 +119,27 @@ export function useQuranAudio() {
         error: null,
       });
 
-      const playPromise = audio.play();
-      if (playPromise && typeof playPromise.catch === 'function') {
-        playPromise.catch((err) => {
-          // Ignore AbortError from rapid track switching
-          if (err instanceof DOMException && err.name === 'AbortError') return;
+      audio.play().catch((err) => {
+        // A delayed rejection from an older track must not stop the new one.
+        if (requestId !== playbackRequestIdRef.current) return;
+
+        if (err instanceof DOMException && err.name === 'AbortError') {
           setState((prev) => ({
             ...prev,
             isPlaying: false,
             isBuffering: false,
-            error:
-              'Codka lama daari karin. Fadlan hubi xiriirka internet-ka ama dooro qaari kale.',
           }));
-        });
-      }
+          return;
+        }
+
+        setState((prev) => ({
+          ...prev,
+          isPlaying: false,
+          isBuffering: false,
+          error:
+            'Codka lama daari karin. Fadlan hubi xiriirka internet-ka ama dooro qaari kale.',
+        }));
+      });
     },
     [ensureAudioElement]
   );
@@ -185,8 +201,9 @@ export function useQuranAudio() {
     };
 
     const handleError = () => {
-      // Only set error if a real source was assigned
-      if (!audio.getAttribute('src')) return;
+      // Ignore media errors from a source that is no longer active.
+      const currentSource = audio.getAttribute('src');
+      if (!currentSource || currentSource !== activeAudioUrlRef.current) return;
       setState((prev) => ({
         ...prev,
         isPlaying: false,
@@ -219,10 +236,13 @@ export function useQuranAudio() {
 
   useEffect(() => {
     return () => {
+      playbackRequestIdRef.current += 1;
+      activeAudioUrlRef.current = null;
       fetchAbortRef.current?.abort();
       if (audioRef.current) {
         audioRef.current.pause();
-        audioRef.current.src = '';
+        audioRef.current.removeAttribute('src');
+        audioRef.current.load();
       }
     };
   }, []);
@@ -238,7 +258,15 @@ export function useQuranAudio() {
       loadAndPlayAt(current.queue, current.currentIndex, current.playAllMode);
     } else {
       setState((prev) => ({ ...prev, isBuffering: true, error: null }));
+      const requestId = playbackRequestIdRef.current;
+      const activeUrl = activeAudioUrlRef.current;
       audio.play().catch(() => {
+        if (
+          requestId !== playbackRequestIdRef.current ||
+          activeUrl !== activeAudioUrlRef.current
+        ) {
+          return;
+        }
         setState((prev) => ({
           ...prev,
           isPlaying: false,
@@ -268,6 +296,19 @@ export function useQuranAudio() {
         return;
       }
 
+      fetchAbortRef.current?.abort();
+      fetchAbortRef.current = null;
+
+      if (idx < 0) {
+        setState((prev) => ({
+          ...prev,
+          isPlaying: false,
+          isBuffering: false,
+          error: `Aayadda ${ayahNumber} lagama helin liiska codka suuraddan. Fadlan dib u soo dejiso suuradda.`,
+        }));
+        return;
+      }
+
       loadAndPlayAt(queue, targetIdx, playAll);
     },
     [loadAndPlayAt, togglePlayPause]
@@ -285,11 +326,13 @@ export function useQuranAudio() {
       audioUrl?: string | null;
     }) => {
       const reciter = params.reciterEdition || DEFAULT_RECITER_EDITION;
+      fetchAbortRef.current?.abort();
+      fetchAbortRef.current = null;
+      // When the verses response has no direct audio URL, use the backend's
+      // validated per-ayah endpoint instead of silently disabling playback.
       const url = isValidAudioUrl(params.audioUrl)
         ? params.audioUrl
-        : params.audioUrl === null
-          ? null
-          : getAyahAudioEndpoint(params.globalNumber, reciter);
+        : getAyahAudioEndpoint(params.globalNumber, reciter);
       const queue: AudioTrackQueue = {
         surahNumber: params.surahNumber,
         surahEnglishName: params.surahEnglishName,
@@ -319,9 +362,14 @@ export function useQuranAudio() {
       const controller = new AbortController();
       fetchAbortRef.current = controller;
 
-      // Stop current playback cleanly before switching
+      // Invalidate pending play() promises and silence the previous source
+      // while the new reciter/surah audio list is being fetched.
+      playbackRequestIdRef.current += 1;
+      activeAudioUrlRef.current = null;
       if (audioRef.current) {
         audioRef.current.pause();
+        audioRef.current.removeAttribute('src');
+        audioRef.current.load();
       }
 
       setState((prev) => ({
@@ -350,6 +398,9 @@ export function useQuranAudio() {
           controller.signal
         );
         if (controller.signal.aborted) return;
+        if (fetchAbortRef.current === controller) {
+          fetchAbortRef.current = null;
+        }
 
         if (!audioData.audioUrls || audioData.audioUrls.length === 0) {
           throw new QuranApiError(
@@ -382,11 +433,19 @@ export function useQuranAudio() {
               (i) => i.ayahNumber === params.startAyahNumber
             )
           : 0;
-        const startIndex = foundIdx >= 0 ? foundIdx : 0;
+        if (params.startAyahNumber && foundIdx < 0) {
+          throw new QuranApiError(
+            `Codka aayadda ${params.startAyahNumber} lagama helin suuraddan.`,
+            `/api/surahs/${params.surahNumber}/audio`
+          );
+        }
 
-        loadAndPlayAt(queue, startIndex, shouldPlayAll);
+        loadAndPlayAt(queue, foundIdx >= 0 ? foundIdx : 0, shouldPlayAll);
       } catch (err) {
         if (err instanceof DOMException && err.name === 'AbortError') return;
+        if (fetchAbortRef.current === controller) {
+          fetchAbortRef.current = null;
+        }
         const message =
           err instanceof Error
             ? err.message
@@ -479,10 +538,14 @@ export function useQuranAudio() {
   }, [loadAndPlayAt, playSurahFromApi]);
 
   const closePlayer = useCallback(() => {
+    playbackRequestIdRef.current += 1;
+    activeAudioUrlRef.current = null;
     fetchAbortRef.current?.abort();
+    fetchAbortRef.current = null;
     if (audioRef.current) {
       audioRef.current.pause();
-      audioRef.current.src = '';
+      audioRef.current.removeAttribute('src');
+      audioRef.current.load();
     }
     setState({
       queue: null,
