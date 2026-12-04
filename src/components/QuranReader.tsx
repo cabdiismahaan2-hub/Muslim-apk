@@ -16,7 +16,7 @@ import {
   Share2,
 } from 'lucide-react';
 import type { AudioTrackQueue } from '../hooks/useQuranAudio';
-import { fetchSurahVerses } from '../services/quranApi';
+import { fetchSurahVerses, getAyahAudioEndpoint } from '../services/quranApi';
 import type {
   BookmarkedAyah,
   FavoriteSurah,
@@ -162,11 +162,9 @@ export const QuranReader: React.FC<QuranReaderProps> = ({
   }, [reciters, selectedReciter]);
 
   const hasPlayableAudio = useMemo(() => {
-    return Boolean(
-      data?.verses.some(
-        (v) => typeof v.audioUrl === 'string' && v.audioUrl.trim().length > 0
-      )
-    );
+    // Every verse has a backend per-ayah endpoint fallback, even when the
+    // verses response does not include a direct audioUrl for this reciter.
+    return Boolean(data?.verses.length);
   }, [data]);
 
   const audioQueue: AudioTrackQueue | null = useMemo(() => {
@@ -179,7 +177,10 @@ export const QuranReader: React.FC<QuranReaderProps> = ({
       reciterName,
       items: data.verses.map((v) => ({
         ayahNumber: v.number,
-        url: v.audioUrl,
+        url:
+          typeof v.audioUrl === 'string' && v.audioUrl.trim().length > 0
+            ? v.audioUrl
+            : getAyahAudioEndpoint(v.globalNumber, selectedReciter),
       })),
     };
   }, [data, selectedReciter, reciterName]);
