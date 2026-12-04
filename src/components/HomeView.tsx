@@ -174,7 +174,10 @@ export const HomeView: React.FC<HomeViewProps> = ({
         setDailyLoading(false);
       })
       .catch((err) => {
-        if (err instanceof DOMException && err.name === 'AbortError') return;
+        if (
+          controller.signal.aborted ||
+          (err instanceof DOMException && err.name === 'AbortError')
+        ) return;
         setDailyError(
           err instanceof Error
             ? err.message
