@@ -1,0 +1,71 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Cormorant Garamond", Georgia, serif;
+  --font-sans: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  --font-quran: "Amiri Quran", "Amiri", "Traditional Arabic", serif;
+  --font-arabic: "Amiri", "Traditional Arabic", serif;
+
+  --color-cream: #FBF8F1;
+  --color-cream-deep: #F3EDE0;
+  --color-ink: #17191C;
+  --color-emerald-deep: #065F46;
+  --color-emerald-rich: #059669;
+  --color-turquoise-deep: #0F766E;
+  --color-royal-blue: #1E3A8A;
+  --color-plum-purple: #5B21B6;
+  --color-rose-pink: #BE185D;
+  --color-gold-burnished: #B48A3E;
+  --color-gold-bright: #D4AF37;
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    scroll-behavior: smooth;
+    background-color: #FBF8F1;
+    color: #17191C;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    html {
+      scroll-behavior: auto;
+    }
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+    }
+  }
+}
+
+.font-display {
+  font-family: var(--font-display);
+}
+
+.font-quran {
+  font-family: var(--font-quran);
+  font-feature-settings: "kern" 1, "liga" 1, "calt" 1;
+}
+
+.font-arabic {
+  font-family: var(--font-arabic);
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.text-balance {
+  text-wrap: balance;
+}
+
+/* Custom hairline Islamic tile background accent for hero/reader headers */
+.islamic-lattice-subtle {
+  background-image: radial-gradient(rgba(180, 138, 62, 0.14) 1px, transparent 1px),
+    radial-gradient(rgba(6, 95, 70, 0.08) 1px, transparent 1px);
+  background-size: 28px 28px;
+  background-position: 0 0, 14px 14px;
+}

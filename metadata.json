@@ -1,0 +1,6 @@
+{
+  "name": "Qur'aankayga",
+  "description": "Barnaamijka Qur'aanka Kariimka ah oo Af-Soomaali ah — Akhriska qoraalka Carabiga ah ee Uthmani iyo dhageysiga qaariga.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
