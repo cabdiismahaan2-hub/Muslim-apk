@@ -323,6 +323,8 @@ export function useQuranAudio() {
         current.queue.surahNumber === queue.surahNumber &&
         current.queue.reciterEdition === queue.reciterEdition &&
         current.currentIndex === idx &&
+        isValidAudioUrl(current.queue.items[current.currentIndex]?.url) &&
+        activeAudioUrlRef.current === current.queue.items[current.currentIndex]?.url &&
         !current.error
       ) {
         setState((prev) => ({ ...prev, playAllMode: playAll || prev.playAllMode }));
