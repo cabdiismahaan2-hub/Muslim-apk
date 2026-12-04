@@ -133,6 +133,7 @@ export const SearchView: React.FC<SearchViewProps> = ({
 
   const stopScan = () => {
     scanAbortRef.current?.abort();
+    scanAbortRef.current = null;
     setIsScanning(false);
   };
 
@@ -159,13 +160,15 @@ export const SearchView: React.FC<SearchViewProps> = ({
 
     const batchSize = 6;
     let completed = 0;
+    let failedSurahs = 0;
 
     try {
       for (let i = 0; i < surahNumbers.length; i += batchSize) {
         if (controller.signal.aborted) break;
         const batch = surahNumbers.slice(i, i + batchSize);
 
-        const responses = await Promise.all(
+        // One failed surah should not discard results from the other requests.
+        const responses = await Promise.allSettled(
           batch.map((num) =>
             fetchSurahVerses(num, selectedReciter, controller.signal)
           )
@@ -173,7 +176,13 @@ export const SearchView: React.FC<SearchViewProps> = ({
 
         if (controller.signal.aborted) break;
 
-        for (const res of responses) {
+        for (const result of responses) {
+          if (result.status === 'rejected') {
+            failedSurahs += 1;
+            continue;
+          }
+
+          const res = result.value;
           for (const verse of res.verses) {
             const cleanText = cleanBomOnly(verse.text);
             const matchesExact = cleanText.includes(target);
@@ -200,6 +209,12 @@ export const SearchView: React.FC<SearchViewProps> = ({
         setScannedCount(Math.min(completed, totalSurahs));
         setAyahResults(Array.from(foundMap.values()).slice(0, 100));
       }
+
+      if (failedSurahs > 0 && !controller.signal.aborted) {
+        setScanError(
+          `Raadintu way dhammaatay, balse ${failedSurahs} suuradood lama soo dejin karin. Natiijooyinka la helay waa qayb ahaan; dib u isku day si loo dhammaystiro.`
+        );
+      }
     } catch (err) {
       if (!(err instanceof DOMException && err.name === 'AbortError')) {
         setScanError(
@@ -210,6 +225,9 @@ export const SearchView: React.FC<SearchViewProps> = ({
       }
     } finally {
       if (!controller.signal.aborted) {
+        if (scanAbortRef.current === controller) {
+          scanAbortRef.current = null;
+        }
         setIsScanning(false);
       }
     }
@@ -246,7 +264,12 @@ export const SearchView: React.FC<SearchViewProps> = ({
             <input
               type="search"
               value={query}
-              onChange={(e) => setQuery(e.target.value)}
+              onChange={(e) => {
+                if (scanAbortRef.current) stopScan();
+                setQuery(e.target.value);
+                setHasSearchedAyahs(false);
+                setScanError(null);
+              }}
               placeholder="Geli magac suurad, lambar, ama erey Carabi ah (tusaale: الله, الرحمن, Yaasiin, 36)..."
               aria-label="Raadi suurad ama aayad"
               className="min-h-[48px] w-full rounded-xl border border-[#B48A3E]/35 dark:border-[#D4AF37]/30 bg-white dark:bg-[#131B24] pl-10 pr-10 py-2.5 text-sm sm:text-base text-[#17191C] dark:text-[#F3EFE6] placeholder:text-[#17191C]/45 dark:placeholder:text-[#F3EFE6]/45 focus:border-[#065F46] dark:focus:border-[#D4AF37] focus:outline-none focus:ring-2 focus:ring-[#065F46]/15"
