@@ -80,6 +80,10 @@ export const RecitersView: React.FC<RecitersViewProps> = ({
   onStartListening,
   onBack,
 }) => {
+  const defaultReciterName =
+    reciters.find((reciter) => reciter.edition === defaultReciter)?.name ||
+    defaultReciter;
+
   return (
     <div className="mx-auto max-w-5xl px-4 py-6 sm:px-6 sm:py-8 space-y-6">
       <div>
@@ -99,7 +103,7 @@ export const RecitersView: React.FC<RecitersViewProps> = ({
         </h1>
         <p className="max-w-2xl text-sm sm:text-base text-[#17191C]/70 dark:text-[#F3EFE6]/70">
           Dooro qaariga aad jeceshahay inaad ku dhageysato Qur&apos;aanka.
-          Qaariga rasmiga ah waa Mishary Rashid Alafasy (ar.alafasy).
+          Qaariga caadiga ah waa {defaultReciterName} ({defaultReciter}).
         </p>
       </div>
 
