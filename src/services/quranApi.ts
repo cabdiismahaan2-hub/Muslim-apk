@@ -211,7 +211,7 @@ async function requestJson<T>(
 ): Promise<T> {
   const url = `${getApiBaseUrl()}${path}`;
 
-  // If no custom abort signal or signal not aborted, reuse identical in-flight request
+  // Only requests without a caller-owned signal can safely share an in-flight request.
   const canDedupe = !signal;
   if (canDedupe && inflightRequests.has(url)) {
     return inflightRequests.get(url) as Promise<T>;
@@ -229,67 +229,79 @@ async function requestJson<T>(
       signal.addEventListener('abort', onExternalAbort, { once: true });
     }
 
+    // Keep the timeout and external abort listener alive through response.json().
     const timer = window.setTimeout(() => {
       timedOut = true;
       controller.abort();
     }, timeoutMs);
 
-    let response: Response;
-
     try {
-      response = await fetch(url, {
-        method: 'GET',
-        headers: {
-          Accept: 'application/json',
-        },
-        signal: controller.signal,
-      });
-    } catch (err) {
-      if (timedOut) {
+      let response: Response;
+      try {
+        response = await fetch(url, {
+          method: 'GET',
+          headers: {
+            Accept: 'application/json',
+          },
+          signal: controller.signal,
+        });
+      } catch (err) {
+        if (timedOut) {
+          throw new QuranApiError(
+            'Xiriirka server-ka wuu daahay (Timeout). Fadlan hubi internet-kaaga oo dib u isku day.',
+            path,
+            undefined,
+            true
+          );
+        }
+        if (err instanceof DOMException && err.name === 'AbortError') {
+          throw err;
+        }
         throw new QuranApiError(
-          'Xiriirka server-ka wuu daahay (Timeout). Fadlan hubi internet-kaaga oo dib u isku day.',
-          path,
-          undefined,
-          true
+          'Xiriirka shabakadda ayaa go’ay. Fadlan hubi internet-kaaga oo dib u isku day.',
+          path
         );
       }
-      if (err instanceof DOMException && err.name === 'AbortError') {
-        throw err;
+
+      if (!response.ok) {
+        throw new QuranApiError(
+          `Adeegga Qur'aanku wuu diiday codsiga (Khalad ${response.status}).`,
+          path,
+          response.status
+        );
       }
-      throw new QuranApiError(
-        'Xiriirka shabakadda ayaa go’ay. Fadlan hubi internet-kaaga oo dib u isku day.',
-        path
-      );
+
+      try {
+        return (await response.json()) as T;
+      } catch (err) {
+        if (timedOut) {
+          throw new QuranApiError(
+            'Xiriirka server-ka wuu daahay (Timeout). Fadlan dib u isku day.',
+            path,
+            undefined,
+            true
+          );
+        }
+        if (err instanceof DOMException && err.name === 'AbortError') {
+          throw err;
+        }
+        throw new QuranApiError(
+          'Xogta ka timid server-ka lama akhrin karin. Fadlan dib u isku day.',
+          path,
+          response.status
+        );
+      }
     } finally {
       window.clearTimeout(timer);
       if (signal) {
         signal.removeEventListener('abort', onExternalAbort);
       }
     }
-
-    if (!response.ok) {
-      throw new QuranApiError(
-        `Adeegga Qur'aanku wuu diiday codsiga (Khalad ${response.status}).`,
-        path,
-        response.status
-      );
-    }
-
-    try {
-      return (await response.json()) as T;
-    } catch {
-      throw new QuranApiError(
-        'Xogta ka timid server-ka lama akhrin karin. Fadlan dib u isku day.',
-        path,
-        response.status
-      );
-    }
   })();
 
   if (canDedupe) {
     inflightRequests.set(url, run);
-    // Handle both outcomes. A bare finally() creates a second rejected
-    // promise that can become an unhandled rejection.
+    // Attach both outcomes to avoid an unhandled rejection from finally().
     void run.then(
       () => inflightRequests.delete(url),
       () => inflightRequests.delete(url)
