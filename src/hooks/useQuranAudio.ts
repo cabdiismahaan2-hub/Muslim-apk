@@ -146,8 +146,13 @@ export function useQuranAudio() {
 
   useEffect(() => {
     const audio = ensureAudioElement();
+    const isCurrentSource = () => {
+      const source = audio.getAttribute('src');
+      return Boolean(source && source === activeAudioUrlRef.current);
+    };
 
     const handleTimeUpdate = () => {
+      if (!isCurrentSource()) return;
       setState((prev) => ({
         ...prev,
         currentTime: audio.currentTime || 0,
@@ -156,6 +161,7 @@ export function useQuranAudio() {
     };
 
     const handleLoadedMetadata = () => {
+      if (!isCurrentSource()) return;
       setState((prev) => ({
         ...prev,
         duration: Number.isFinite(audio.duration) ? audio.duration : 0,
@@ -163,14 +169,17 @@ export function useQuranAudio() {
     };
 
     const handleWaiting = () => {
+      if (!isCurrentSource()) return;
       setState((prev) => ({ ...prev, isBuffering: true }));
     };
 
     const handleCanPlay = () => {
+      if (!isCurrentSource()) return;
       setState((prev) => ({ ...prev, isBuffering: false }));
     };
 
     const handlePlaying = () => {
+      if (!isCurrentSource()) return;
       setState((prev) => ({
         ...prev,
         isPlaying: true,
@@ -179,11 +188,10 @@ export function useQuranAudio() {
       }));
     };
 
-    const handlePause = () => {
-      setState((prev) => ({ ...prev, isPlaying: false }));
-    };
-
+    // Pause state is updated by the user action itself. A delayed pause event
+    // from the previous audio source must not pause the newly selected ayah.
     const handleEnded = () => {
+      if (!isCurrentSource() || !audio.ended) return;
       const current = stateRef.current;
       if (
         current.playAllMode &&
@@ -218,7 +226,6 @@ export function useQuranAudio() {
     audio.addEventListener('waiting', handleWaiting);
     audio.addEventListener('canplay', handleCanPlay);
     audio.addEventListener('playing', handlePlaying);
-    audio.addEventListener('pause', handlePause);
     audio.addEventListener('ended', handleEnded);
     audio.addEventListener('error', handleError);
 
@@ -228,7 +235,6 @@ export function useQuranAudio() {
       audio.removeEventListener('waiting', handleWaiting);
       audio.removeEventListener('canplay', handleCanPlay);
       audio.removeEventListener('playing', handlePlaying);
-      audio.removeEventListener('pause', handlePause);
       audio.removeEventListener('ended', handleEnded);
       audio.removeEventListener('error', handleError);
     };
@@ -254,6 +260,11 @@ export function useQuranAudio() {
 
     if (current.isPlaying) {
       audio.pause();
+      setState((prev) => ({
+        ...prev,
+        isPlaying: false,
+        isBuffering: false,
+      }));
     } else if (current.error || !audio.getAttribute('src')) {
       loadAndPlayAt(current.queue, current.currentIndex, current.playAllMode);
     } else {
